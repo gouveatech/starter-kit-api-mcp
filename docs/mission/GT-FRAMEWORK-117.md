@@ -3,7 +3,7 @@
 ## Retomada
 
 - Base funcional da P2: `20f1939a2c67567cdc3786e2a0cdab790a5b6e30`. Reprodução sobre o checkout `19fd377`, que acrescentava apenas o relatório da P2.
-- Regressão HTTP real confirma o comportamento corrigido. Aguardando a CI no SHA publicado.
+- Correção funcional `dc4bbe32a6f97e7e52b872bc0b79bd83f5d1bdf0`, com regressão final `8c7fe62e863df2d8c1667baf0a1500fdf4dda0b6`. CI final 12/12.
 
 ## Causa e reprodução
 
@@ -29,3 +29,11 @@ A GT-FRAMEWORK-116 encontrou `POST /api/v1/items/validate` com corpo `{invalido`
 | Nova requisição válida após os erros | 200 |
 
 Os erros retornam `application/json; charset=utf-8`, a política de cabeçalhos `strictSameOrigin` e `Cache-Control: no-store`. A regressão verifica a ausência de HTML, stack trace e nomes internos.
+
+## Homologação e parecer
+
+- Local, Windows com PHP 8.5.13: 20 testes e 266 asserções. Lint de 46 arquivos, PHPStan máximo, Composer validate strict, Composer audit do lock sem advisories, cliente MCP Node, Code Audit e auditoria Git passaram.
+- A [primeira CI](https://github.com/gouveatech/starter-kit-api-mcp/actions/runs/52599818151) passou no Ubuntu e falhou na nova regressão nos cinco jobs Windows, onde o servidor de teste retornou HTML sem stack trace. A regressão deixou de depender de `auto_prepend_file` e passou a usar um router temporário que chama explicitamente `public/index.php`. O ajuste não mudou o tratamento de produção.
+- A [CI final](https://github.com/gouveatech/starter-kit-api-mcp/actions/runs/52614360588) aprovou 12/12 no SHA `8c7fe62e863df2d8c1667baf0a1500fdf4dda0b6`, incluindo os dez jobs PHP 8.1–8.5 em Ubuntu e Windows, a auditoria e o job de MySQL e Redis descartáveis.
+
+**Parecer: correção HTTP homologada.** O aceite desta missão cobre a fronteira SAPI do Kit API/MCP. A homologação integral do Marco I3 continua separada.
