@@ -19,23 +19,24 @@ final class SapiHttpEndToEndTest extends TestCase
         self::assertTrue(mkdir($work, 0700));
         $ratePath = $work . '/rate.sqlite';
         $tokenPath = $work . '/tokens.sqlite';
-        $prepend = $work . '/fixture.php';
+        $router = $work . '/fixture.php';
         $process = null;
         try {
             $token = self::initializeFixture($ratePath, $tokenPath);
             // Force an unexpected factory error in a request made only to the test server.
-            file_put_contents($prepend, <<<'PHP'
+            $fixture = <<<'PHP'
                 <?php
                 if (($_SERVER['REQUEST_URI'] ?? '') === '/__sapi_error_fixture') {
                     $_COOKIE = null;
                 }
-                PHP);
+                PHP;
+            file_put_contents($router, $fixture . "\nrequire " . var_export($root . '/public/index.php', true) . ";\n");
 
             $address = self::loopbackAddress();
             $sink = PHP_OS_FAMILY === 'Windows' ? 'NUL' : '/dev/null';
             $process = proc_open([
                 PHP_BINARY, '-d', 'display_errors=1', '-d', 'html_errors=1', '-d', 'post_max_size=8M',
-                '-d', 'auto_prepend_file=' . $prepend, '-S', $address, '-t', $root . '/public',
+                '-S', $address, '-t', 'public', str_replace('\\', '/', $router),
             ], [0 => ['pipe', 'r'], 1 => ['file', $sink, 'a'], 2 => ['file', $sink, 'a']], $pipes, $root,
                 array_replace(getenv(), [
                     'APP_ENV' => 'production',
@@ -73,7 +74,7 @@ final class SapiHttpEndToEndTest extends TestCase
                 proc_terminate($process);
                 proc_close($process);
             }
-            foreach ([$prepend, $ratePath, $ratePath . '-wal', $ratePath . '-shm',
+            foreach ([$router, $ratePath, $ratePath . '-wal', $ratePath . '-shm',
                 $tokenPath, $tokenPath . '-wal', $tokenPath . '-shm'] as $path) {
                 if (is_file($path)) {
                     unlink($path);
@@ -168,7 +169,10 @@ final class SapiHttpEndToEndTest extends TestCase
     {
         $contentType = $response['headers']['content-type'] ?? '';
         $containsTrace = stripos($response['body'], 'stack trace') !== false;
-        self::assertSame($status, $response['status'], $contentType . '; stack trace=' . ($containsTrace ? 'yes' : 'no'));
+        $loadError = stripos($response['body'], 'failed opening required') !== false;
+        self::assertSame($status, $response['status'], $contentType
+            . '; stack trace=' . ($containsTrace ? 'yes' : 'no')
+            . '; PHP file loading error=' . ($loadError ? 'yes' : 'no'));
         self::assertSame('application/json; charset=utf-8', $contentType);
         self::assertSame('no-store', $response['headers']['cache-control'] ?? '');
         foreach (SecurityHeaders::strictSameOrigin()->toArray() as $name => $value) {
