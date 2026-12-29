@@ -2,7 +2,7 @@
 
 Starter Kit oficial **API + MCP** da Onda 3 do ecossistema PHP GouveaTech, construído sobre `gouveatech/framework` (`^0.2.0`) e `gouveatech/mcp-server` (`^0.1.0`), sem duplicar núcleo JSON-RPC nem depender de Laravel ou React.
 
-> **Status:** candidato à versão 0.1.0, ainda não publicado. A instalação por `create-project` abaixo passa a valer quando a versão estiver no Packagist.
+> **Versão 0.1.0.** Source-available: veja [Licenciamento](#licenciamento).
 
 ## Requisitos
 
