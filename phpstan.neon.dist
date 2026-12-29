@@ -1,0 +1,12 @@
+parameters:
+    level: max
+    tmpDir: .phpstan-cache
+    paths:
+        - app
+        - bootstrap
+        - config
+        - public
+        - routes
+        - tests
+        - bin/mcp-server
+        - scripts/lint.php

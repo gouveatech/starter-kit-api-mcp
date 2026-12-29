@@ -1,0 +1,23 @@
+<?php
+
+declare(strict_types=1);
+
+// Isola STDOUT contra warnings/notices do php.ini antes mesmo do autoloader.
+ini_set('display_errors', '0');
+ini_set('log_errors', '1');
+
+use App\Bootstrap\EnvironmentLoader;
+use App\Mcp\McpApplicationFactory;
+use GouveaTech\McpServer\Transport\StdioGuard;
+use GouveaTech\McpServer\Transport\StdioTransport;
+
+$root = dirname(__DIR__);
+require $root . '/vendor/autoload.php';
+
+StdioGuard::isolateStdout();
+
+$environment = EnvironmentLoader::forProject($root);
+$server = McpApplicationFactory::create($root, $environment);
+
+$transport = new StdioTransport(STDIN, STDOUT, STDERR);
+exit($transport->run($server));
