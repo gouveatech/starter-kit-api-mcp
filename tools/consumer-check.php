@@ -199,7 +199,7 @@ try {
     for ($attempt = 0; $attempt < 50 && request($base . '/health')['status'] === 0; $attempt++) {
         usleep(100000);
     }
-    check(request($base . '/health')['status'] === 200, 'liveness answers before the setup');
+    // The request limit covers every route, /health too: without its storage everything is refused.
     $early = request($base . '/api/v1/status');
     check(!is_file($app . '/storage/tokens.sqlite') && !is_file($app . '/storage/rate-limit.sqlite'), 'serving requests made no database');
     check($early['status'] === 503, "before the setup the API refuses, fail closed (got {$early['status']})");
@@ -215,6 +215,7 @@ try {
     $auth = ['Authorization' => 'Bearer ' . $token];
     $json = $auth + ['Content-Type' => 'application/json'];
 
+    check(request($base . '/health')['status'] === 200, 'liveness after the setup');
     check(request($base . '/api/v1/status')['status'] === 200, 'public status');
     check(request($base . '/api/v1/me')['status'] === 401, 'no token, 401');
     $me = request($base . '/api/v1/me', $auth);

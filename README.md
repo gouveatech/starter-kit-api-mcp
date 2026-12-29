@@ -18,6 +18,8 @@ php bin/api-admin token:issue --principal=svc-demo --tenant=tenant-alpha --scope
 composer serve
 ```
 
+Antes do `setup`, todas as rotas, inclusive `/health`, respondem `503`: o limite de requisições não funciona sem o seu armazenamento e recusa em vez de liberar.
+
 O `create-project` instala as versões travadas e copia `.env.example` para `.env`, sem substituir um `.env` existente. Ele **não** cria banco, tabelas nem tokens: `setup` e `token:issue` são executados por você. O token aparece uma única vez.
 
 ```bash
