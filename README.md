@@ -2,11 +2,12 @@
 
 Starter Kit oficial **API + MCP** da Onda 3 do ecossistema PHP GouveaTech, construído sobre `gouveatech/framework` (`^0.2.0`) e `gouveatech/mcp-server` (`^0.1.0`), sem duplicar núcleo JSON-RPC nem depender de Laravel ou React.
 
-> **Status:** Fase **P1** concluída localmente (`GT-FRAMEWORK-112`). Sem tag, Release ou publicação no Packagist nesta fase.
+> **Status:** Fase **P2** (`GT-FRAMEWORK-113`) — repositório privado preparado para revisão independente. Sem tag, Release ou publicação no Packagist nesta fase.
 
 ## Componentes reutilizados (Packagist)
 
-- **Runtime (`require`):** `gouveatech/framework ^0.2.0`, `gouveatech/mcp-server ^0.1.0`, `gouveatech/rate-limiter ^0.2.1`, `gouveatech/security ^0.2.0`, `gouveatech/validator ^0.2.1`, `nyholm/psr7 ^1.8.2`, PSR-7 e PSR-15.
+- **Runtime (`require`):** `gouveatech/framework ^0.2.0`, `gouveatech/mcp-server ^0.1.0`, `gouveatech/rate-limiter ^0.2.1`, `gouveatech/authorization ^0.2.2`, `gouveatech/multitenant ^0.2.2`, `gouveatech/security ^0.2.0`, `gouveatech/validator ^0.2.1`, `nyholm/psr7 ^1.8.2`, `ext-pdo`, `ext-pdo_sqlite`, PSR-7 e PSR-15.
+- **Sugeridos (`suggest`):** `ext-pdo_mysql` (backend MySQL) e `ext-redis` (backend opcional Redis).
 - **Desenvolvimento (`require-dev`):** `gouveatech/devtools-mcp ^0.1.0`, `phpstan/phpstan ^2.1`, `phpunit/phpunit`.
 
 ## Endpoints HTTP JSON
@@ -16,31 +17,72 @@ Starter Kit oficial **API + MCP** da Onda 3 do ecossistema PHP GouveaTech, const
 | `GET` | `/health` | Pública | — | Liveness check (`{"status":"ok"}`). |
 | `GET` | `/api/v1/status` | Pública | — | Metadados públicos não sensíveis. |
 | `GET` | `/api/v1/me` | Bearer Token | `api:read` | Identidade, tenant e escopos do cliente autenticado. |
-| `POST` | `/api/v1/items/validate` | Bearer Token | `items:write` | Exemplo de validação JSON com `gouveatech/validator`. |
+| `POST` | `/api/v1/items/validate` | Bearer Token | `items:write` | Validação JSON com `gouveatech/validator` e fronteira de tenant. |
+
+> Não existem endpoints HTTP públicos para emissão, rotação ou revogação de tokens.
+
+## Rate Limiting persistente (`gouveatech/rate-limiter`)
+
+- **SQLite (padrão):** `PdoRateLimitStore` com conexão PDO dedicada.
+- **MySQL (opcional):** `PdoRateLimitStore` configurado via `API_RATE_LIMIT_MYSQL_*`.
+- **File (opcional):** `FileRateLimitStore` via `API_RATE_LIMIT_FILE_DIR`.
+- **Redis (opcional):** `RedisRateLimitStore` via `API_RATE_LIMIT_REDIS_*` (requer `ext-redis`).
+- **PostgreSQL:** explicitamente recusado — o `PdoRateLimitStore` publicado suporta apenas SQLite e MySQL.
+- **Memória:** `InMemoryRateLimitStore` é permitido somente em `APP_ENV=local` ou `testing` e **recusado em produção** (sem fallback silencioso).
+- **Indisponibilidade:** retorna HTTP `503` JSON (`rate_limit_unavailable`) em modo fail-closed.
+
+## Tokens persistentes e CLI administrativa
+
+O segredo de cada token é gerado via `random_bytes(32)` e exibido **uma única vez** na emissão/rotação. Apenas o hash `SHA-256` é gravado no banco.
+
+### Inicialização de schema (separada do runtime HTTP)
+
+```bash
+php bin/api-admin setup
+```
+
+### Ciclo de vida de credenciais
+
+```bash
+# Emitir token (exibe plainTextToken uma única vez)
+php bin/api-admin token:issue --principal=svc-demo --tenant=tenant-alpha --scopes=api:read,items:write --expires=2027-01-01T00:00:00Z
+
+# Listar metadados (nunca expõe segredos ou hashes)
+php bin/api-admin token:list --tenant=tenant-alpha
+
+# Rotacionar (revoga o anterior e emite novo em transação)
+php bin/api-admin token:rotate --id=tok_...
+
+# Revogar
+php bin/api-admin token:revoke --id=tok_...
+
+# Limpar registros expirados de rate limit (prune)
+php bin/api-admin rate-limit:prune --limit=1000
+```
+
+### Migração da configuração P1 (`API_TOKENS`)
+
+1. Copie as novas variáveis de `.env.example` para `.env`.
+2. Execute `php bin/api-admin setup`.
+3. Para cada cliente de `API_TOKENS`, emita o token persistente via `php bin/api-admin token:issue`.
+4. Durante a transição controlada em `local`/`testing` (ou com `API_ALLOW_ENV_TOKENS=true`), ambos os modos funcionam.
+5. Ao concluir, remova `API_TOKENS` e mantenha `API_ALLOW_ENV_TOKENS=false` (padrão em `production`).
+
+## Autorização e Multitenancy
+
+- `BearerAuthMiddleware` nunca confia em `X-Tenant-Id`/`X-Tenant` como fonte de identidade: qualquer valor divergente do tenant do token retorna `403` (`tenant_mismatch`) via `TenantAccessGuard` (`gouveatech/multitenant`).
+- Escopos e fronteira de tenant são avaliados por `ApiAuthorizationGuard` usando `AuthorizationManager` em `AuthorizationTenantMode::STRICT_MULTITENANT` (`gouveatech/authorization`).
+- `ItemValidationController` também rejeita `tenantId`/`tenant_id` no JSON divergente do tenant autenticado.
 
 ## Servidor MCP local (`stdio`)
-
-Execução local:
 
 ```bash
 php bin/mcp-server
 ```
 
-Ferramentas expostas (somente leitura, via `gouveatech/mcp-server`):
-- `api_health`: estado seguro da API (sem tokens nem segredos).
+Ferramentas expostas (somente leitura, via `gouveatech/mcp-server`, nunca expostas em HTTP):
+- `api_health`: estado seguro da API (sem tokens, senhas ou hashes).
 - `api_list_endpoints`: catálogo declarativo de endpoints (`auth`: `all|public|bearer`).
-
-*Na P1, o servidor MCP opera apenas sobre `stdio` local e não é exposto em rede HTTP.*
-
-## Configuração de ambiente
-
-Copie `.env.example` para `.env` e configure `API_TOKENS` no formato:
-
-```text
-token|principal|tenantId|scope1,scope2;outro_token|...
-```
-
-Com `API_TOKENS` vazio, endpoints protegidos recusam acesso (`401` — fail-closed).
 
 ## Qualidade e testes
 

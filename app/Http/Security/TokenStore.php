@@ -4,17 +4,20 @@ declare(strict_types=1);
 
 namespace App\Http\Security;
 
+use SensitiveParameter;
+use Throwable;
+
 /**
- * Repositório fail-closed de tokens Bearer configurados via ambiente.
+ * Repositório fail-closed de tokens Bearer configurados via ambiente (legado P1).
  * Formato: token|principal|tenantId|scope1,scope2;outro_token|...
  * Compara tokens em tempo constante (hash_equals) e nunca expõe valores brutos.
  */
-final class TokenStore
+final class TokenStore implements TokenAuthenticatorInterface
 {
     /** @var list<array{hash: string, client: AuthenticatedClient}> */
     private array $entries = [];
 
-    public function __construct(string $rawTokens)
+    public function __construct(#[SensitiveParameter] string $rawTokens)
     {
         $records = explode(';', $rawTokens);
         foreach ($records as $record) {
@@ -30,15 +33,25 @@ final class TokenStore
             if ($token === '' || $principal === '' || $tenantId === '') {
                 continue;
             }
-            $scopes = array_values(array_filter(array_map('trim', explode(',', $scopesRaw)), static fn (string $s): bool => $s !== ''));
+            $scopes = array_values(array_filter(
+                array_map('trim', explode(',', $scopesRaw)),
+                static fn (string $s): bool => $s !== '' && $s !== '*',
+            ));
+
+            try {
+                $client = AuthenticatedClient::fromStringTenant($principal, $tenantId, $scopes, 'env');
+            } catch (Throwable) {
+                continue;
+            }
+
             $this->entries[] = [
                 'hash' => hash('sha256', $token),
-                'client' => new AuthenticatedClient($principal, $tenantId, $scopes),
+                'client' => $client,
             ];
         }
     }
 
-    public function authenticate(string $plainToken): ?AuthenticatedClient
+    public function authenticate(#[SensitiveParameter] string $plainToken): ?AuthenticatedClient
     {
         if ($plainToken === '' || $this->entries === []) {
             return null;

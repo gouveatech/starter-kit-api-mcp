@@ -120,6 +120,8 @@ final class ApiAuthAndValidationTest extends TestCase
                 'APP_NAME' => 'API Test',
                 'APP_ENV' => 'testing',
                 'APP_DEBUG' => 'false',
+                'API_RATE_LIMIT_DRIVER' => 'memory',
+                'API_TOKENS_DRIVER' => 'env',
             ], $overrides)),
         );
     }

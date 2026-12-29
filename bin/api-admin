@@ -1,0 +1,17 @@
+<?php
+
+declare(strict_types=1);
+
+use App\Bootstrap\EnvironmentLoader;
+use App\Console\AdminCli;
+
+$root = dirname(__DIR__);
+require $root . '/vendor/autoload.php';
+
+$environment = EnvironmentLoader::forProject($root);
+$cli = new AdminCli();
+
+/** @var list<string> $argvList */
+$argvList = is_array($argv ?? null) ? array_values(array_filter($argv, 'is_string')) : [];
+
+exit($cli->run($root, $environment, $argvList, STDOUT, STDERR));

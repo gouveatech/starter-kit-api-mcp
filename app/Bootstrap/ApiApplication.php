@@ -12,7 +12,13 @@ use App\Http\EndpointCatalog;
 use App\Http\Middleware\JsonErrorMiddleware;
 use App\Http\Middleware\JsonSecurityHeadersMiddleware;
 use App\Http\Middleware\RateLimitMiddleware;
+use App\Http\Security\ApiAuthorizationGuard;
+use App\Http\Security\CompositeTokenAuthenticator;
+use App\Http\Security\PdoTokenRepository;
+use App\Http\Security\TokenAuthenticatorInterface;
 use App\Http\Security\TokenStore;
+use App\Infrastructure\Database\PdoConnectionFactory;
+use App\Infrastructure\RateLimit\RateLimitStoreFactory;
 use GouveaTech\Core\Config\ConfigRepository;
 use GouveaTech\Core\Container\Container;
 use GouveaTech\Core\Environment\Environment;
@@ -25,7 +31,6 @@ use GouveaTech\Http\Routing\Router;
 use GouveaTech\RateLimiter\Policy\FixedWindowPolicy;
 use GouveaTech\RateLimiter\Policy\RateLimitPolicyRegistry;
 use GouveaTech\RateLimiter\RateLimiter;
-use GouveaTech\RateLimiter\Store\InMemoryRateLimitStore;
 use GouveaTech\RateLimiter\Store\RateLimitStoreInterface;
 use GouveaTech\Security\Http\SecurityHeaders;
 use Nyholm\Psr7\Factory\Psr17Factory;
@@ -34,7 +39,8 @@ use Psr\Http\Message\ServerRequestInterface;
 use Psr\Http\Server\RequestHandlerInterface;
 
 /**
- * Compõe o Starter Kit API/MCP usando FrameworkPreset, Security, RateLimiter e HTTP.
+ * Compõe o Starter Kit API/MCP usando FrameworkPreset, Security, RateLimiter,
+ * Authorization, Multitenant e HTTP.
  */
 final class ApiApplication implements RequestHandlerInterface
 {
@@ -49,29 +55,34 @@ final class ApiApplication implements RequestHandlerInterface
         string $root,
         Environment $environment,
         ?RateLimitStoreInterface $rateLimitStore = null,
+        ?TokenAuthenticatorInterface $tokenAuthenticator = null,
     ): self {
         $config = Settings::load($root, $environment);
         $debug = $config->boolean('app.debug') === true;
         $maxRequests = $config->integer('api.rate_limit.max') ?? 60;
         $windowSeconds = $config->integer('api.rate_limit.window') ?? 60;
-        $tokens = new TokenStore($config->string('api.tokens_raw') ?? '');
+
+        $authenticator = $tokenAuthenticator ?? self::buildTokenAuthenticator($config);
+        $authorization = new ApiAuthorizationGuard();
         $catalog = new EndpointCatalog();
 
         $factory = new Psr17Factory();
         $container = new Container();
         $container->instance(Psr17Factory::class, $factory);
-        $container->instance(TokenStore::class, $tokens);
+        $container->instance(TokenAuthenticatorInterface::class, $authenticator);
+        $container->instance(ApiAuthorizationGuard::class, $authorization);
         $container->instance(EndpointCatalog::class, $catalog);
         $container->instance(HealthController::class, new HealthController($factory));
         $container->instance(StatusController::class, new StatusController($factory, $config));
         $container->instance(MeController::class, new MeController($factory));
-        $container->instance(ItemValidationController::class, new ItemValidationController($factory));
+        $container->instance(ItemValidationController::class, new ItemValidationController($factory, $authorization));
 
+        $store = $rateLimitStore ?? RateLimitStoreFactory::create($config);
         $limiter = new RateLimiter(
             policies: new RateLimitPolicyRegistry([
                 new FixedWindowPolicy(RateLimitMiddleware::POLICY_ID, max(1, $maxRequests), max(1, $windowSeconds)),
             ]),
-            store: $rateLimitStore ?? new InMemoryRateLimitStore(),
+            store: $store,
         );
 
         $routesClosure = require rtrim($root, "\\/") . '/routes/api.php';
@@ -84,9 +95,9 @@ final class ApiApplication implements RequestHandlerInterface
             container: $container,
             environment: $environment,
             providers: $providers,
-            configureRoutes: static function (Router $router, Container $c, ConfigRepository $cfg) use ($routesClosure, $tokens, $factory): void {
+            configureRoutes: static function (Router $router, Container $c, ConfigRepository $cfg) use ($routesClosure, $authenticator, $factory, $authorization): void {
                 if (is_callable($routesClosure)) {
-                    $routesClosure($router, $tokens, $factory);
+                    $routesClosure($router, $authenticator, $factory, $authorization);
                 }
             },
             httpMiddleware: [
@@ -134,5 +145,34 @@ final class ApiApplication implements RequestHandlerInterface
     public function shutdown(): void
     {
         $this->framework->shutdown();
+    }
+
+    private static function buildTokenAuthenticator(ConfigRepository $config): TokenAuthenticatorInterface
+    {
+        $driver = strtolower(trim($config->string('api.tokens.driver') ?? 'sqlite'));
+        $allowEnvFallback = $config->boolean('api.tokens.allow_env_fallback') === true;
+        $rawEnvTokens = $config->string('api.tokens_raw') ?? '';
+
+        $persistent = null;
+        if ($driver === 'sqlite') {
+            $sqlitePath = trim($config->string('api.tokens.sqlite_path') ?? '');
+            if ($sqlitePath === ':memory:' || ($sqlitePath !== '' && is_file($sqlitePath))) {
+                $prefix = $config->string('api.tokens.table_prefix') ?? 'gta_';
+                $pdo = PdoConnectionFactory::sqlite($sqlitePath);
+                $persistent = new PdoTokenRepository($pdo, $prefix);
+            }
+        } elseif ($driver === 'mysql') {
+            /** @var array<string, mixed> $mysqlConfig */
+            $mysqlConfig = is_array($config->get('api.tokens.mysql')) ? $config->get('api.tokens.mysql') : [];
+            $prefix = $config->string('api.tokens.table_prefix') ?? 'gta_';
+            $pdo = PdoConnectionFactory::mysql($mysqlConfig);
+            $persistent = new PdoTokenRepository($pdo, $prefix);
+        } elseif ($driver === 'env') {
+            $allowEnvFallback = true;
+        }
+
+        $envFallback = ($allowEnvFallback && trim($rawEnvTokens) !== '') ? new TokenStore($rawEnvTokens) : null;
+
+        return new CompositeTokenAuthenticator($persistent, $envFallback);
     }
 }

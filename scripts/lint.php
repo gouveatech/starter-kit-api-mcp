@@ -12,6 +12,7 @@ $targets = [
     $root . '/scripts',
     $root . '/tests',
     $root . '/bin/mcp-server',
+    $root . '/bin/api-admin',
 ];
 
 $files = [];

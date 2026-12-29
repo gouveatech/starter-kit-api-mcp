@@ -6,3 +6,7 @@
 /.phpstan-cache/
 /composer.lock
 /.gt-agentes/
+/storage/*.sqlite
+/storage/*.sqlite-wal
+/storage/*.sqlite-shm
+/storage/rate-limit/

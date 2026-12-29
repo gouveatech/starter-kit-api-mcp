@@ -4,22 +4,28 @@ declare(strict_types=1);
 
 namespace App\Http\Middleware;
 
-use App\Http\Security\TokenStore;
+use App\Http\Security\ApiAuthorizationGuard;
+use App\Http\Security\TokenAuthenticatorInterface;
 use Nyholm\Psr7\Factory\Psr17Factory;
 use Psr\Http\Message\ResponseInterface;
 use Psr\Http\Message\ServerRequestInterface;
 use Psr\Http\Server\MiddlewareInterface;
 use Psr\Http\Server\RequestHandlerInterface;
+use Throwable;
 
-/** Exige Authorization: Bearer válido (fail-closed) e verifica escopo opcional. */
+/**
+ * Exige Authorization: Bearer válido (fail-closed), rejeita spoofing de tenant
+ * por cabeçalho e verifica escopo/fronteira via gouveatech/authorization.
+ */
 final class BearerAuthMiddleware implements MiddlewareInterface
 {
     public const ATTRIBUTE_CLIENT = 'auth.client';
 
     public function __construct(
-        private readonly TokenStore $tokens,
+        private readonly TokenAuthenticatorInterface $tokens,
         private readonly Psr17Factory $factory,
         private readonly ?string $requiredScope = null,
+        private readonly ApiAuthorizationGuard $authorization = new ApiAuthorizationGuard(),
     ) {
     }
 
@@ -31,13 +37,45 @@ final class BearerAuthMiddleware implements MiddlewareInterface
         }
 
         $plainToken = trim(substr($header, 7));
-        $client = $this->tokens->authenticate($plainToken);
-        if ($client === null) {
-            return $this->jsonError(401, 'unauthorized', 'Token Bearer inválido.');
+
+        try {
+            $client = $this->tokens->authenticate($plainToken);
+        } catch (Throwable) {
+            return $this->jsonError(503, 'auth_unavailable', 'Serviço de autenticação temporariamente indisponível.');
         }
 
-        if ($this->requiredScope !== null && !$client->hasScope($this->requiredScope)) {
-            return $this->jsonError(403, 'forbidden', 'Escopo insuficiente para acessar este endpoint.');
+        if ($client === null) {
+            return $this->jsonError(401, 'unauthorized', 'Token Bearer inválido, expirado ou revogado.');
+        }
+
+        // Nunca confia em cabeçalho arbitrário para definir tenant; divergência resulta em 403.
+        foreach (['X-Tenant-Id', 'X-Tenant'] as $tenantHeader) {
+            if ($request->hasHeader($tenantHeader)) {
+                $claimed = trim($request->getHeaderLine($tenantHeader));
+                if (!$this->authorization->assertTenantMatches($client, $claimed)) {
+                    return $this->jsonError(403, 'tenant_mismatch', 'Acesso negado para o tenant informado.');
+                }
+            }
+        }
+
+        if ($this->requiredScope !== null) {
+            $resourceId = $request->getUri()->getPath();
+            if ($resourceId === '') {
+                $resourceId = '/';
+            }
+            $decision = $this->authorization->authorize(
+                client: $client,
+                permission: $this->requiredScope,
+                resourceTenant: $client->tenant,
+                resourceType: 'api.endpoint',
+                resourceId: $resourceId,
+            );
+            if ($decision->isUnavailable()) {
+                return $this->jsonError(503, 'authorization_unavailable', 'Serviço de autorização temporariamente indisponível.');
+            }
+            if (!$decision->isGranted()) {
+                return $this->jsonError(403, 'forbidden', 'Escopo insuficiente para acessar este endpoint.');
+            }
         }
 
         return $handler->handle($request->withAttribute(self::ATTRIBUTE_CLIENT, $client));

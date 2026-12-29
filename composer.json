@@ -27,8 +27,12 @@
     "require": {
         "php": ">=8.1 <8.6",
         "ext-json": "*",
+        "ext-pdo": "*",
+        "ext-pdo_sqlite": "*",
+        "gouveatech/authorization": "^0.2.2",
         "gouveatech/framework": "^0.2.0",
         "gouveatech/mcp-server": "^0.1.0",
+        "gouveatech/multitenant": "^0.2.2",
         "gouveatech/rate-limiter": "^0.2.1",
         "gouveatech/security": "^0.2.0",
         "gouveatech/validator": "^0.2.1",
@@ -36,6 +40,10 @@
         "psr/http-message": "^2.0",
         "psr/http-server-handler": "^1.0",
         "psr/http-server-middleware": "^1.0"
+    },
+    "suggest": {
+        "ext-pdo_mysql": "Necessária para utilizar o backend MySQL no rate limiter e no repositório de tokens.",
+        "ext-redis": "Necessária caso opte pelo backend opcional Redis no rate limiter."
     },
     "require-dev": {
         "gouveatech/devtools-mcp": "^0.1.0",
@@ -61,6 +69,7 @@
             "Composer\\Config::disableProcessTimeout",
             "@php bin/mcp-server"
         ],
+        "admin": "@php bin/api-admin",
         "validate-metadata": "@composer validate --strict",
         "lint": "@php scripts/lint.php",
         "test": "@php vendor/bin/phpunit",
