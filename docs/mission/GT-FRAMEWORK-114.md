@@ -3,7 +3,7 @@
 ## Retomada
 
 - Base revisada: `56e63b2..7efeabf`. A CI original da P2 passou em 11/11.
-- Correções e regressões locais prontas. Aguardar a CI do candidato, incluindo os serviços descartáveis.
+- Candidato funcional `20f1939a2c67567cdc3786e2a0cdab790a5b6e30`: CI 12/12, incluindo MySQL e Redis descartáveis.
 - O parecer cobre a P2 do Kit. Publicação e aceite integral do Marco I3 são etapas separadas.
 
 ## Escopo e evidência disponível
@@ -31,6 +31,10 @@ Fontes: sequência técnica da Onda 3, relatórios GT-FRAMEWORK-112 e GT-FRAMEWO
 
 ## Validações locais e limites
 
-PHP 8.5.13: PHPUnit com 19 testes e 178 asserções, PHPStan máximo, lint, cliente Node externo, Composer validate strict, Composer audit do lock sem avisos e Code Audit. O job Linux de serviços descartáveis verifica MySQL para tokens e rate limit e Redis para rate limit, com duas instâncias da aplicação, rotação observada pelo HTTP e seleção de banco Redis inválida fail-closed. A evidência desses serviços depende da execução remota.
+PHP 8.5.13: PHPUnit com 19 testes e 178 asserções, PHPStan máximo, lint de 45 arquivos, cliente Node externo, Composer validate strict, Composer audit do lock sem avisos e Code Audit. No candidato original, as regressões da conexão SQLite, configuração SQLite efêmera e transação ambiente falharam antes da correção.
+
+A [CI final 52570571669](https://github.com/gouveatech/starter-kit-api-mcp/actions/runs/52570571669) aprovou 12/12 jobs no SHA funcional `20f1939a2c67567cdc3786e2a0cdab790a5b6e30`. A matriz cobre PHP 8.1–8.5 em Windows e Ubuntu. O job Linux de serviços descartáveis passou com MySQL 8.4 para tokens e rate limit, e Redis 7.4 para rate limit. O teste confirmou persistência entre instâncias, revogação e substituição observadas pelo HTTP e retorno 503 em configuração inválida de banco Redis. PHPStan máximo, auditoria do lock e a composite action também passaram no workflow.
 
 File usa armazenamento local e não foi homologado em sistema de arquivos compartilhado. Redis requer uma política operacional que preserve as chaves até o vencimento. A prova de CI usa serviços locais descartáveis e não certifica transporte, permissões ou topologia de produção. A CLI de auditoria aceita trailers com a identidade principal mesmo com as listas adicionais vazias. As rotinas de produção precisam manter o document root em `public/` e restringir o acesso à CLI e ao armazenamento.
+
+**Parecer independente: P2 aprovada para a próxima etapa.** O Kit permanece privado. Este aceite não é homologação pública do pacote nem aprovação integral do Marco I3.
