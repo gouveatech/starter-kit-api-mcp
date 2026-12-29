@@ -39,13 +39,15 @@ $environment = array_filter(
 $environment['COMPOSER_HOME'] = $work . '/composer-home';
 $environment['COMPOSER_CACHE_DIR'] = $work . '/composer-cache';
 
-$failures = 0;
+final class Report
+{
+    public static int $failures = 0;
+}
 
 function check(bool $condition, string $what): void
 {
-    global $failures;
     if (!$condition) {
-        $failures++;
+        Report::$failures++;
     }
     fwrite(STDOUT, ($condition ? 'ok   - ' : 'FAIL - ') . $what . "\n");
 }
@@ -287,7 +289,7 @@ try {
     check(!is_dir($app . '/vendor/phpunit') && !is_dir($app . '/vendor/gouveatech/devtools-mcp'), 'production install without development tools');
     check(request($base . '/api/v1/me', $auth)['status'] === 200, 'the production install serves requests');
 } catch (Throwable $failure) {
-    $failures++;
+    Report::$failures++;
     fwrite(STDERR, $failure->getMessage() . "\n");
 } finally {
     if (is_resource($server)) {
@@ -314,5 +316,6 @@ try {
         @rmdir($work);
     }
 }
+$failures = Report::$failures;
 fwrite(STDOUT, $failures === 0 ? "Consumer check passed.\n" : "Consumer check FAILED: {$failures} item(s).\n");
 exit($failures === 0 ? 0 : 1);
