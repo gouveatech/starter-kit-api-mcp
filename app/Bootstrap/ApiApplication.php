@@ -6,6 +6,7 @@ namespace App\Bootstrap;
 
 use App\Http\Controllers\HealthController;
 use App\Http\Controllers\ItemValidationController;
+use App\Http\Controllers\JsonResponder;
 use App\Http\Controllers\MeController;
 use App\Http\Controllers\StatusController;
 use App\Http\EndpointCatalog;
@@ -26,6 +27,8 @@ use GouveaTech\Core\Provider\ServiceProvider;
 use GouveaTech\Framework\FrameworkApplication;
 use GouveaTech\Framework\FrameworkPreset;
 use GouveaTech\Http\Emitter\SapiResponseEmitter;
+use GouveaTech\Http\Exception\BadRequestException;
+use GouveaTech\Http\Exception\PayloadTooLargeException;
 use GouveaTech\Http\Factory\SapiRequestFactory;
 use GouveaTech\Http\Routing\Router;
 use GouveaTech\RateLimiter\Policy\FixedWindowPolicy;
@@ -38,6 +41,7 @@ use Nyholm\Psr7\Factory\Psr17Factory;
 use Psr\Http\Message\ResponseInterface;
 use Psr\Http\Message\ServerRequestInterface;
 use Psr\Http\Server\RequestHandlerInterface;
+use Throwable;
 
 /**
  * Compõe o Starter Kit API/MCP usando FrameworkPreset, Security, RateLimiter,
@@ -49,6 +53,7 @@ final class ApiApplication implements RequestHandlerInterface
         private readonly FrameworkApplication $framework,
         private readonly ConfigRepository $config,
         private readonly EndpointCatalog $catalog,
+        private readonly JsonSecurityHeadersMiddleware $securityHeaders,
     ) {
     }
 
@@ -68,6 +73,7 @@ final class ApiApplication implements RequestHandlerInterface
         $catalog = new EndpointCatalog();
 
         $factory = new Psr17Factory();
+        $securityHeaders = new JsonSecurityHeadersMiddleware(SecurityHeaders::strictSameOrigin());
         $container = new Container();
         $container->instance(Psr17Factory::class, $factory);
         $container->instance(TokenAuthenticatorInterface::class, $authenticator);
@@ -108,7 +114,7 @@ final class ApiApplication implements RequestHandlerInterface
                 }
             },
             httpMiddleware: [
-                new JsonSecurityHeadersMiddleware(SecurityHeaders::strictSameOrigin()),
+                $securityHeaders,
                 new JsonErrorMiddleware($factory, $debug),
                 new RateLimitMiddleware($limiter, $factory),
             ],
@@ -119,7 +125,7 @@ final class ApiApplication implements RequestHandlerInterface
         // Mantém boot() fora de finally conforme contrato do FrameworkApplication.
         $framework->boot();
 
-        return new self($framework, $config, $catalog);
+        return new self($framework, $config, $catalog, $securityHeaders);
     }
 
     public function handle(ServerRequestInterface $request): ResponseInterface
@@ -136,7 +142,22 @@ final class ApiApplication implements RequestHandlerInterface
         /** @var SapiResponseEmitter $emitter */
         $emitter = $container->get(SapiResponseEmitter::class);
 
-        $emitter->emit($kernel->handle($requests->fromGlobals()));
+        try {
+            $response = $kernel->handle($requests->fromGlobals());
+        } catch (Throwable $failure) {
+            // A request rejected by the SAPI factory never reaches the HTTP middleware.
+            [$status, $code, $message] = match (true) {
+                $failure instanceof BadRequestException => [400, 'bad_request', 'Requisição inválida.'],
+                $failure instanceof PayloadTooLargeException => [413, 'payload_too_large', 'Corpo da requisição excede o limite permitido.'],
+                default => [500, 'internal_error', 'Erro interno do servidor.'],
+            };
+            /** @var Psr17Factory $factory */
+            $factory = $container->get(Psr17Factory::class);
+            $response = $this->securityHeaders->applyTo(JsonResponder::json($factory, [
+                'error' => ['code' => $code, 'message' => $message],
+            ], $status));
+        }
+        $emitter->emit($response);
     }
 
     public function config(): ConfigRepository

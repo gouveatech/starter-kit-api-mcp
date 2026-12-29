@@ -20,7 +20,11 @@ final class JsonSecurityHeadersMiddleware implements MiddlewareInterface
 
     public function process(ServerRequestInterface $request, RequestHandlerInterface $handler): ResponseInterface
     {
-        $response = $handler->handle($request);
+        return $this->applyTo($handler->handle($request));
+    }
+
+    public function applyTo(ResponseInterface $response): ResponseInterface
+    {
         foreach ($this->headers->toArray() as $name => $value) {
             $response = $response->withHeader($name, $value);
         }
