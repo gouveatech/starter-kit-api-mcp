@@ -109,6 +109,10 @@ jobs:
       - uses: actions/setup-node@v5
         with:
           node-version: "24"
+      - name: Static analysis of the distribution tools
+        run: |
+          composer install --no-interaction --no-progress --prefer-dist
+          php -d memory_limit=1G vendor/bin/phpstan analyse --no-progress --level=max tools/consumer-check.php scripts/create-env.php
       - name: Install from the archive of this commit and use it
         shell: bash
         run: php tools/consumer-check.php "$(command -v composer)"

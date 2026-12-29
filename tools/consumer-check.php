@@ -14,12 +14,13 @@ declare(strict_types=1);
 const PACKAGE = 'gouveatech/starter-kit-api-mcp';
 
 $source = str_replace('\\', '/', dirname(__DIR__));
-$composer = $argv[1] ?? '';
+$arguments = array_values(array_filter((array) ($_SERVER['argv'] ?? []), 'is_string'));
+$composer = $arguments[1] ?? '';
 $public = null;
-if (isset($argv[2]) && preg_match('/\A--public=(\d+\.\d+\.\d+)\z/', $argv[2], $match) === 1) {
+if (isset($arguments[2]) && preg_match('/\A--public=(\d+\.\d+\.\d+)\z/', $arguments[2], $match) === 1) {
     $public = $match[1];
 }
-if (!is_file($composer) || (isset($argv[2]) && $public === null)) {
+if (!is_file($composer) || (isset($arguments[2]) && $public === null)) {
     fwrite(STDERR, "php tools/consumer-check.php /path/to/composer.phar [--public=0.1.0]\n");
     exit(2);
 }
@@ -38,13 +39,13 @@ $environment = array_filter(
 $environment['COMPOSER_HOME'] = $work . '/composer-home';
 $environment['COMPOSER_CACHE_DIR'] = $work . '/composer-cache';
 
-$failures = [];
+$failures = 0;
 
 function check(bool $condition, string $what): void
 {
     global $failures;
     if (!$condition) {
-        $failures[] = $what;
+        $failures++;
     }
     fwrite(STDOUT, ($condition ? 'ok   - ' : 'FAIL - ') . $what . "\n");
 }
@@ -111,6 +112,17 @@ function extractArchive(string $source, string $ref, string $target, array $envi
     }
 }
 
+/** @return array<array-key, mixed> */
+function decoded(string $json): array
+{
+    $value = json_decode($json, true, 512, JSON_THROW_ON_ERROR);
+    if (!is_array($value)) {
+        throw new RuntimeException('A JSON object was expected.');
+    }
+
+    return $value;
+}
+
 /**
  * @param array<string, string> $headers
  * @return array{status: int, type: string, body: string}
@@ -137,7 +149,10 @@ function request(string $url, array $headers = [], ?string $body = null): array
     fclose($stream);
     $status = 0;
     $type = '';
-    foreach ($meta['wrapper_data'] as $header) {
+    foreach (is_array($meta['wrapper_data'] ?? null) ? $meta['wrapper_data'] : [] as $header) {
+        if (!is_string($header)) {
+            continue;
+        }
         if (preg_match('#\AHTTP/\S+ (\d{3})#', $header, $match) === 1) {
             $status = (int) $match[1];
         } elseif (stripos($header, 'Content-Type:') === 0) {
@@ -157,6 +172,9 @@ try {
         // The commit is offered to Composer as a package, so the real create-project runs, with its scripts.
         extractArchive($source, 'HEAD', $reference, $environment, $work);
         $manifest = json_decode((string) file_get_contents($reference . '/composer.json'), false, 512, JSON_THROW_ON_ERROR);
+        if (!$manifest instanceof stdClass) {
+            throw new RuntimeException('composer.json is not a JSON object.');
+        }
         $manifest->version = '0.1.0';
         $manifest->dist = ['type' => 'zip', 'url' => $work . '/dist.zip'];
         $repository = json_encode(['type' => 'package', 'package' => $manifest], JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES);
@@ -172,12 +190,14 @@ try {
     check(is_file($app . '/.env') && hash_file('sha256', $app . '/.env') === hash_file('sha256', $app . '/.env.example'), '.env copied from the example');
     check((glob($app . '/storage/*') ?: []) === [], 'create-project made no database, table or token');
 
-    $installed = json_decode((string) file_get_contents($app . '/vendor/composer/installed.json'), true, 512, JSON_THROW_ON_ERROR);
-    $unpublished = array_filter(
-        $installed['packages'],
-        static fn (array $p): bool => ($p['dist']['type'] ?? '') !== 'zip' || str_starts_with($p['version'], 'dev-'),
-    );
-    check($installed['packages'] !== [] && $unpublished === [], 'every dependency is a published version');
+    $packages = decoded((string) file_get_contents($app . '/vendor/composer/installed.json'))['packages'] ?? null;
+    $published = is_array($packages) && $packages !== [];
+    foreach (is_array($packages) ? $packages : [] as $package) {
+        $dist = is_array($package) && is_array($package['dist'] ?? null) ? $package['dist'] : [];
+        $version = is_array($package) && is_string($package['version'] ?? null) ? $package['version'] : 'dev-unknown';
+        $published = $published && ($dist['type'] ?? '') === 'zip' && !str_starts_with($version, 'dev-');
+    }
+    check($published, 'every dependency is a published version');
 
     $probe = stream_socket_server('tcp://127.0.0.1:0');
     if ($probe === false) {
@@ -205,13 +225,16 @@ try {
     check($early['status'] === 503, "before the setup the API refuses, fail closed (got {$early['status']})");
 
     run([PHP_BINARY, 'bin/api-admin', 'setup'], $app, $environment, $work);
-    $issued = json_decode(run(
+    $issued = decoded(run(
         [PHP_BINARY, 'bin/api-admin', 'token:issue', '--principal=synthetic', '--tenant=tenant-alpha', '--scopes=api:read,items:write'],
         $app,
         $environment,
         $work,
-    ), true, 512, JSON_THROW_ON_ERROR);
-    $token = (string) $issued['plainTextToken'];
+    ));
+    $token = $issued['plainTextToken'] ?? null;
+    if (!is_string($token) || $token === '') {
+        throw new RuntimeException('No token was issued.');
+    }
     $auth = ['Authorization' => 'Bearer ' . $token];
     $json = $auth + ['Content-Type' => 'application/json'];
 
@@ -264,7 +287,7 @@ try {
     check(!is_dir($app . '/vendor/phpunit') && !is_dir($app . '/vendor/gouveatech/devtools-mcp'), 'production install without development tools');
     check(request($base . '/api/v1/me', $auth)['status'] === 200, 'the production install serves requests');
 } catch (Throwable $failure) {
-    $failures[] = $failure->getMessage();
+    $failures++;
     fwrite(STDERR, $failure->getMessage() . "\n");
 } finally {
     if (is_resource($server)) {
@@ -278,6 +301,9 @@ try {
             RecursiveIteratorIterator::CHILD_FIRST,
         );
         foreach ($iterator as $file) {
+            if (!$file instanceof SplFileInfo) {
+                continue;
+            }
             $path = $file->getPathname();
             if ($file->isDir() && !$file->isLink()) {
                 @rmdir($path);
@@ -288,5 +314,5 @@ try {
         @rmdir($work);
     }
 }
-fwrite(STDOUT, $failures === [] ? "Consumer check passed.\n" : 'Consumer check FAILED: ' . count($failures) . " item(s).\n");
-exit($failures === [] ? 0 : 1);
+fwrite(STDOUT, $failures === 0 ? "Consumer check passed.\n" : "Consumer check FAILED: {$failures} item(s).\n");
+exit($failures === 0 ? 0 : 1);
