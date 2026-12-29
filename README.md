@@ -28,7 +28,7 @@ Starter Kit oficial **API + MCP** da Onda 3 do ecossistema PHP GouveaTech, const
 - **File (opcional):** `FileRateLimitStore` via `API_RATE_LIMIT_FILE_DIR`.
 - **Redis (opcional):** `RedisRateLimitStore` via `API_RATE_LIMIT_REDIS_*` (requer `ext-redis`).
 - **PostgreSQL:** explicitamente recusado — o `PdoRateLimitStore` publicado suporta apenas SQLite e MySQL.
-- **Memória:** `InMemoryRateLimitStore` é permitido somente em `APP_ENV=local` ou `testing` e **recusado em produção** (sem fallback silencioso).
+- **Memória:** `InMemoryRateLimitStore` é permitido somente em `APP_ENV=local` ou `testing`. O driver SQLite exige um arquivo persistente, inicializado pela CLI.
 - **Indisponibilidade:** retorna HTTP `503` JSON (`rate_limit_unavailable`) em modo fail-closed.
 
 ## Tokens persistentes e CLI administrativa
@@ -67,6 +67,8 @@ php bin/api-admin rate-limit:prune --limit=1000
 3. Para cada cliente de `API_TOKENS`, emita o token persistente via `php bin/api-admin token:issue`.
 4. Durante a transição controlada em `local`/`testing` (ou com `API_ALLOW_ENV_TOKENS=true`), ambos os modos funcionam.
 5. Ao concluir, remova `API_TOKENS` e mantenha `API_ALLOW_ENV_TOKENS=false` (padrão em `production`).
+
+O formato `gtapi_` seguido de 64 caracteres hexadecimais em minúsculas é reservado aos tokens persistentes. Uma credencial desse formato só é validada pelo repositório persistente.
 
 ## Autorização e Multitenancy
 

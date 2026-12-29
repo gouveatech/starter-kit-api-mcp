@@ -124,6 +124,28 @@ final class AuthorizationAndMultitenancyTest extends TestCase
         }
     }
 
+    public function testExplicitLegacyDriverRespectsDisabledFallback(): void
+    {
+        $ratePath = $this->tempDir . DIRECTORY_SEPARATOR . 'legacy-rate.sqlite';
+        $pdo = PdoConnectionFactory::sqlite($ratePath);
+        (new \GouveaTech\RateLimiter\Store\PdoRateLimitStore($pdo))->createSchema();
+        $app = ApiApplication::create(dirname(__DIR__, 2), new Environment([
+            'APP_ENV' => 'production',
+            'API_RATE_LIMIT_SQLITE_PATH' => $ratePath,
+            'API_TOKENS_DRIVER' => 'env',
+            'API_ALLOW_ENV_TOKENS' => 'false',
+            'API_TOKENS' => 'synthetic-legacy|svc|tenant-alpha|api:read',
+        ]));
+        try {
+            $response = $app->handle(new ServerRequest('GET', '/api/v1/me', [
+                'Authorization' => 'Bearer synthetic-legacy',
+            ]));
+            self::assertSame(401, $response->getStatusCode());
+        } finally {
+            $app->shutdown();
+        }
+    }
+
     public function testAuthorizationGuardBlocksCrossTenantResources(): void
     {
         $guard = new ApiAuthorizationGuard();

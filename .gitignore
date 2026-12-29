@@ -4,7 +4,6 @@
 !/.env.example
 /.phpunit.cache/
 /.phpstan-cache/
-/composer.lock
 /.gt-agentes/
 /storage/*.sqlite
 /storage/*.sqlite-wal

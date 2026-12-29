@@ -21,11 +21,21 @@ use RuntimeException;
  */
 final class RateLimitStoreFactory
 {
-    public static function create(ConfigRepository $config): RateLimitStoreInterface
+    public static function create(ConfigRepository $config, bool $requireInitialized = false): RateLimitStoreInterface
     {
         $driver = strtolower(trim($config->string('api.rate_limit.driver') ?? 'sqlite'));
         $env = strtolower(trim($config->string('app.env') ?? 'production'));
         $prefix = $config->string('api.rate_limit.table_prefix') ?? 'gtr_';
+
+        if ($driver === 'sqlite') {
+            $path = trim($config->string('api.rate_limit.sqlite_path') ?? '');
+            if ($path === ':memory:' || str_starts_with(strtolower($path), 'file:')) {
+                throw new RuntimeException('O rate limit SQLite exige um caminho de arquivo persistente, sem URI.');
+            }
+            if ($requireInitialized && !is_file($path)) {
+                throw new RuntimeException('Banco SQLite de rate limit não inicializado.');
+            }
+        }
 
         return match ($driver) {
             'sqlite' => self::createPdoStore('sqlite', $config, $prefix),
@@ -111,11 +121,11 @@ final class RateLimitStoreFactory
         if (!$client->connect($host, $port, $timeout)) {
             throw new RuntimeException('Não foi possível conectar ao servidor Redis configurado.');
         }
-        if ($password !== '') {
-            $client->auth($password);
+        if ($password !== '' && !$client->auth($password)) {
+            throw new RuntimeException('Falha na autenticação Redis do rate limit.');
         }
-        if ($database > 0) {
-            $client->select($database);
+        if ($database < 0 || ($database > 0 && !$client->select($database))) {
+            throw new RuntimeException('Banco Redis de rate limit inválido ou indisponível.');
         }
 
         return new RedisRateLimitStore($client, $prefix, 128, $noEviction);

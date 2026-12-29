@@ -33,6 +33,7 @@ use GouveaTech\RateLimiter\Policy\RateLimitPolicyRegistry;
 use GouveaTech\RateLimiter\RateLimiter;
 use GouveaTech\RateLimiter\Store\RateLimitStoreInterface;
 use GouveaTech\Security\Http\SecurityHeaders;
+use InvalidArgumentException;
 use Nyholm\Psr7\Factory\Psr17Factory;
 use Psr\Http\Message\ResponseInterface;
 use Psr\Http\Message\ServerRequestInterface;
@@ -77,13 +78,19 @@ final class ApiApplication implements RequestHandlerInterface
         $container->instance(MeController::class, new MeController($factory));
         $container->instance(ItemValidationController::class, new ItemValidationController($factory, $authorization));
 
-        $store = $rateLimitStore ?? RateLimitStoreFactory::create($config);
-        $limiter = new RateLimiter(
-            policies: new RateLimitPolicyRegistry([
-                new FixedWindowPolicy(RateLimitMiddleware::POLICY_ID, max(1, $maxRequests), max(1, $windowSeconds)),
-            ]),
-            store: $store,
-        );
+        $limiter = static function () use ($config, $rateLimitStore, $maxRequests, $windowSeconds): RateLimiter {
+            static $instance = null;
+
+            if ($instance instanceof RateLimiter) {
+                return $instance;
+            }
+            return $instance = new RateLimiter(
+                policies: new RateLimitPolicyRegistry([
+                    new FixedWindowPolicy(RateLimitMiddleware::POLICY_ID, max(1, $maxRequests), max(1, $windowSeconds)),
+                ]),
+                store: $rateLimitStore ?? RateLimitStoreFactory::create($config, requireInitialized: true),
+            );
+        };
 
         $routesClosure = require rtrim($root, "\\/") . '/routes/api.php';
         $providersRaw = require rtrim($root, "\\/") . '/bootstrap/providers.php';
@@ -153,24 +160,27 @@ final class ApiApplication implements RequestHandlerInterface
         $allowEnvFallback = $config->boolean('api.tokens.allow_env_fallback') === true;
         $rawEnvTokens = $config->string('api.tokens_raw') ?? '';
 
-        $persistent = null;
-        if ($driver === 'sqlite') {
-            $sqlitePath = trim($config->string('api.tokens.sqlite_path') ?? '');
-            if ($sqlitePath === ':memory:' || ($sqlitePath !== '' && is_file($sqlitePath))) {
-                $prefix = $config->string('api.tokens.table_prefix') ?? 'gta_';
-                $pdo = PdoConnectionFactory::sqlite($sqlitePath);
-                $persistent = new PdoTokenRepository($pdo, $prefix);
+        $persistent = static function () use ($driver, $config): ?TokenAuthenticatorInterface {
+            static $repository = null;
+            if ($repository instanceof PdoTokenRepository) {
+                return $repository;
             }
-        } elseif ($driver === 'mysql') {
+            if ($driver === 'env') {
+                return null;
+            }
+            if (!in_array($driver, ['sqlite', 'mysql'], true)) {
+                throw new InvalidArgumentException('Driver de tokens não suportado.');
+            }
+            $sqlitePath = trim($config->string('api.tokens.sqlite_path') ?? '');
+            if ($driver === 'sqlite' && !is_file($sqlitePath)) {
+                return null;
+            }
             /** @var array<string, mixed> $mysqlConfig */
             $mysqlConfig = is_array($config->get('api.tokens.mysql')) ? $config->get('api.tokens.mysql') : [];
             $prefix = $config->string('api.tokens.table_prefix') ?? 'gta_';
-            $pdo = PdoConnectionFactory::mysql($mysqlConfig);
-            $persistent = new PdoTokenRepository($pdo, $prefix);
-        } elseif ($driver === 'env') {
-            $allowEnvFallback = true;
-        }
 
+            return $repository = new PdoTokenRepository(PdoConnectionFactory::create($driver, $sqlitePath, $mysqlConfig), $prefix);
+        };
         $envFallback = ($allowEnvFallback && trim($rawEnvTokens) !== '') ? new TokenStore($rawEnvTokens) : null;
 
         return new CompositeTokenAuthenticator($persistent, $envFallback);

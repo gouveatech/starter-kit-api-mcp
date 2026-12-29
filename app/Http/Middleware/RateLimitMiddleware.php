@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Http\Middleware;
 
+use Closure;
 use GouveaTech\RateLimiter\RateLimitContext;
 use GouveaTech\RateLimiter\RateLimitDecisionStatus;
 use GouveaTech\RateLimiter\RateLimiterInterface;
@@ -19,8 +20,9 @@ final class RateLimitMiddleware implements MiddlewareInterface
 {
     public const POLICY_ID = 'api.default';
 
+    /** @param RateLimiterInterface|Closure(): RateLimiterInterface $limiter */
     public function __construct(
-        private readonly RateLimiterInterface $limiter,
+        private readonly RateLimiterInterface|Closure $limiter,
         private readonly Psr17Factory $factory,
     ) {
     }
@@ -32,7 +34,8 @@ final class RateLimitMiddleware implements MiddlewareInterface
         $subject = 'ip-' . substr(hash('sha256', $remoteAddr), 0, 24);
 
         try {
-            $decision = $this->limiter->consume(self::POLICY_ID, RateLimitContext::singleTenant('api', $subject));
+            $limiter = $this->limiter instanceof Closure ? ($this->limiter)() : $this->limiter;
+            $decision = $limiter->consume(self::POLICY_ID, RateLimitContext::singleTenant('api', $subject));
         } catch (Throwable) {
             return $this->jsonResponse(503, [
                 'error' => [

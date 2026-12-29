@@ -5,7 +5,9 @@ declare(strict_types=1);
 namespace Tests\Security;
 
 use App\Bootstrap\ApiApplication;
+use App\Http\Security\CompositeTokenAuthenticator;
 use App\Http\Security\PdoTokenRepository;
+use App\Http\Security\TokenStore;
 use App\Infrastructure\Database\PdoConnectionFactory;
 use DateTimeImmutable;
 use DateTimeZone;
@@ -80,6 +82,49 @@ final class PersistentTokenLifecycleTest extends TestCase
         // Escopo wildcard é recusado por PermissionName
         $this->expectException(InvalidArgumentException::class);
         $repo->issue('svc-bad', 'tenant-alpha', ['*']);
+    }
+
+    public function testRevokedPersistentCredentialStaysInvalidWithLegacyModeEnabled(): void
+    {
+        $repo = new PdoTokenRepository(PdoConnectionFactory::sqlite(':memory:'));
+        $repo->createSchema();
+        $issued = $repo->issue('fixture', 'tenant-alpha', ['api:read']);
+        $legacy = new TokenStore($issued->plainTextToken . '|fixture|tenant-alpha|api:read');
+        $authenticator = new CompositeTokenAuthenticator($repo, $legacy);
+        self::assertNotNull($authenticator->authenticate($issued->plainTextToken));
+        self::assertTrue($repo->revoke($issued->record->id));
+        self::assertNull($authenticator->authenticate($issued->plainTextToken));
+    }
+
+    public function testFailedRotationRetainsOriginalTokenAndRejectsAmbientTransaction(): void
+    {
+        $pdo = PdoConnectionFactory::sqlite(':memory:');
+        $repo = new PdoTokenRepository($pdo);
+        $repo->createSchema();
+        $original = $repo->issue('fixture', 'tenant-alpha', ['api:read']);
+        $pdo->exec("CREATE TRIGGER reject_token_insert BEFORE INSERT ON gta_api_tokens "
+            . "BEGIN SELECT RAISE(ABORT, 'synthetic insertion failure'); END");
+
+        try {
+            $repo->rotate($original->record->id);
+            self::fail('Expected token insertion to fail.');
+        } catch (\PDOException) {
+            self::assertFalse($pdo->inTransaction());
+            self::assertNotNull($repo->authenticate($original->plainTextToken));
+            self::assertCount(1, $repo->listMetadata());
+        }
+
+        $pdo->beginTransaction();
+        try {
+            $repo->rotate($original->record->id);
+            self::fail('Expected the repository to reject the caller-owned transaction.');
+        } catch (\RuntimeException $exception) {
+            self::assertStringContainsString('transação', $exception->getMessage());
+            self::assertTrue($pdo->inTransaction());
+            self::assertNotNull($repo->authenticate($original->plainTextToken));
+        } finally {
+            $pdo->rollBack();
+        }
     }
 
     public function testAdminCliManagesSetupIssueListRotateAndRevokeAndHttpExposesNoAdminRoutes(): void

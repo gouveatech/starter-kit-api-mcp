@@ -48,8 +48,10 @@ final class AdminCli
                 'rate-limit:prune' => $this->handleRateLimitPrune($config, $options, $stdout),
                 default => $this->fail($stderr, 'Comandos disponíveis: setup, token:issue, token:revoke, token:rotate, token:list, rate-limit:prune.'),
             };
-        } catch (Throwable $exception) {
+        } catch (InvalidArgumentException $exception) {
             return $this->fail($stderr, $exception->getMessage());
+        } catch (Throwable) {
+            return $this->fail($stderr, 'Não foi possível concluir a operação administrativa.');
         }
     }
 

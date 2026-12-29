@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Http\Security;
 
+use Closure;
 use SensitiveParameter;
 
 /**
@@ -12,8 +13,9 @@ use SensitiveParameter;
  */
 final class CompositeTokenAuthenticator implements TokenAuthenticatorInterface
 {
+    /** @param TokenAuthenticatorInterface|Closure(): (?TokenAuthenticatorInterface)|null $persistent */
     public function __construct(
-        private readonly ?TokenAuthenticatorInterface $persistent,
+        private readonly TokenAuthenticatorInterface|Closure|null $persistent,
         private readonly ?TokenStore $envFallback,
     ) {
     }
@@ -24,14 +26,15 @@ final class CompositeTokenAuthenticator implements TokenAuthenticatorInterface
             return null;
         }
 
-        if ($this->persistent !== null) {
-            $client = $this->persistent->authenticate($plainToken);
+        $persistent = $this->persistent instanceof Closure ? ($this->persistent)() : $this->persistent;
+        if ($persistent !== null) {
+            $client = $persistent->authenticate($plainToken);
             if ($client !== null) {
                 return $client;
             }
         }
 
-        if ($this->envFallback !== null) {
+        if ($this->envFallback !== null && preg_match('/\Agtapi_[a-f0-9]{64}\z/', trim($plainToken)) !== 1) {
             return $this->envFallback->authenticate($plainToken);
         }
 

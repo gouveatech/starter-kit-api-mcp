@@ -65,7 +65,7 @@ final class PersistentRateLimitTest extends TestCase
             $app1->shutdown();
         }
 
-        // Processo filho independente consome a 2ª requisição
+        // Dois processos disputam a última vaga após a primeira requisição.
         $childScript = sprintf(
             'require %s; $app = App\Bootstrap\ApiApplication::create(%s, new GouveaTech\Core\Environment\Environment(%s)); try { $r = $app->handle(new Nyholm\Psr7\ServerRequest("GET", "/health", [], null, "1.1", ["REMOTE_ADDR" => "192.0.2.10"])); echo $r->getStatusCode(); } finally { $app->shutdown(); }',
             var_export(dirname(__DIR__, 2) . '/vendor/autoload.php', true),
@@ -83,20 +83,28 @@ final class PersistentRateLimitTest extends TestCase
             ], true),
         );
 
-        $process = proc_open(
-            [PHP_BINARY, '-r', $childScript],
-            [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']],
-            $pipes,
-            dirname(__DIR__, 2),
-        );
-        self::assertIsResource($process);
-        fclose($pipes[0]);
-        $childOut = trim((string) stream_get_contents($pipes[1]));
-        $childErr = trim((string) stream_get_contents($pipes[2]));
-        fclose($pipes[1]);
-        fclose($pipes[2]);
-        self::assertSame(0, proc_close($process), $childErr);
-        self::assertSame('200', $childOut);
+        $children = [];
+        for ($i = 0; $i < 2; ++$i) {
+            $process = proc_open(
+                [PHP_BINARY, '-r', $childScript],
+                [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']],
+                $pipes,
+                dirname(__DIR__, 2),
+            );
+            self::assertIsResource($process);
+            fclose($pipes[0]);
+            $children[] = [$process, $pipes[1], $pipes[2]];
+        }
+        $responses = [];
+        foreach ($children as [$process, $stdout, $stderr]) {
+            $responses[] = trim((string) stream_get_contents($stdout));
+            $error = trim((string) stream_get_contents($stderr));
+            fclose($stdout);
+            fclose($stderr);
+            self::assertSame(0, proc_close($process), $error);
+        }
+        sort($responses);
+        self::assertContains($responses, [['200', '429'], ['200', '503']]);
 
         // Instância 2 deve receber 429 porque o limite=2 já foi atingido entre processos
         $app2 = ApiApplication::create(dirname(__DIR__, 2), $env);
@@ -174,6 +182,36 @@ final class PersistentRateLimitTest extends TestCase
         } finally {
             $app->shutdown();
         }
+    }
+
+    public function testRateLimitConnectionFailureReturnsSanitized503(): void
+    {
+        $file = $this->tempDir . DIRECTORY_SEPARATOR . 'private-backend-fixture';
+        file_put_contents($file, 'not a directory');
+        $app = ApiApplication::create(dirname(__DIR__, 2), new Environment([
+            'APP_ENV' => 'production',
+            'APP_DEBUG' => 'false',
+            'API_RATE_LIMIT_DRIVER' => 'sqlite',
+            'API_RATE_LIMIT_SQLITE_PATH' => $file . DIRECTORY_SEPARATOR . 'rate.sqlite',
+        ]));
+        try {
+            $response = $app->handle(new ServerRequest('GET', '/health'));
+            self::assertSame(503, $response->getStatusCode());
+            self::assertStringContainsString('rate_limit_unavailable', (string) $response->getBody());
+            self::assertStringNotContainsString('private-backend-fixture', (string) $response->getBody());
+            self::assertSame('no-store', $response->getHeaderLine('Cache-Control'));
+        } finally {
+            $app->shutdown();
+        }
+    }
+
+    public function testProductionRejectsNonPersistentSqliteConfiguration(): void
+    {
+        $this->expectException(RuntimeException::class);
+        RateLimitStoreFactory::create(new ConfigRepository([
+            'app' => ['env' => 'production'],
+            'api' => ['rate_limit' => ['driver' => 'sqlite', 'sqlite_path' => ':memory:']],
+        ]));
     }
 
     public function testMemoryDriverIsRefusedInProductionAndPostgresIsRefusedExplicitly(): void

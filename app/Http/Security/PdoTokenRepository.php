@@ -204,14 +204,9 @@ final class PdoTokenRepository implements TokenAuthenticatorInterface
         ?DateTimeImmutable $now = null,
     ): IssuedToken {
         $instant = ($now ?? new DateTimeImmutable('now', new DateTimeZone('UTC')))->setTimezone(new DateTimeZone('UTC'));
-        $owned = false;
+        $this->beginRotationTransaction();
 
         try {
-            if (!$this->pdo->inTransaction()) {
-                $this->pdo->beginTransaction();
-                $owned = true;
-            }
-
             $existing = $this->findById($tokenId);
             if ($existing === null) {
                 throw new RuntimeException('Token não encontrado para rotação.');
@@ -235,16 +230,23 @@ final class PdoTokenRepository implements TokenAuthenticatorInterface
                 now: $instant,
             );
 
-            if ($owned) {
-                $this->pdo->commit();
+            if (!$this->pdo->commit()) {
+                throw new RuntimeException('Não foi possível confirmar a rotação do token.');
             }
 
             return $issued;
         } catch (\Throwable $exception) {
-            if ($owned && $this->pdo->inTransaction()) {
+            if ($this->pdo->inTransaction()) {
                 $this->pdo->rollBack();
             }
             throw $exception;
+        }
+    }
+
+    private function beginRotationTransaction(): void
+    {
+        if ($this->pdo->inTransaction() || !$this->pdo->beginTransaction()) {
+            throw new RuntimeException('A rotação de token exige uma transação PDO dedicada.');
         }
     }
 
