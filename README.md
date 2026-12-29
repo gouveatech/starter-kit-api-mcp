@@ -2,7 +2,29 @@
 
 Starter Kit oficial **API + MCP** da Onda 3 do ecossistema PHP GouveaTech, construído sobre `gouveatech/framework` (`^0.2.0`) e `gouveatech/mcp-server` (`^0.1.0`), sem duplicar núcleo JSON-RPC nem depender de Laravel ou React.
 
-> **Status:** Fase **P2** (`GT-FRAMEWORK-113`) — repositório privado preparado para revisão independente. Sem tag, Release ou publicação no Packagist nesta fase.
+> **Status:** candidato à versão 0.1.0, ainda não publicado. A instalação por `create-project` abaixo passa a valer quando a versão estiver no Packagist.
+
+## Requisitos
+
+PHP 8.1 a 8.5 com `json`, `pdo` e `pdo_sqlite`, e Composer 2. O Node.js 18 ou superior é usado somente pelo `composer check`, na verificação do servidor MCP por um cliente externo.
+
+## Instalação
+
+```bash
+composer create-project gouveatech/starter-kit-api-mcp minha-api
+cd minha-api
+php bin/api-admin setup
+php bin/api-admin token:issue --principal=svc-demo --tenant=tenant-alpha --scopes=api:read,items:write
+composer serve
+```
+
+O `create-project` instala as versões travadas e copia `.env.example` para `.env`, sem substituir um `.env` existente. Ele **não** cria banco, tabelas nem tokens: `setup` e `token:issue` são executados por você. O token aparece uma única vez.
+
+```bash
+curl -H "Authorization: Bearer <token>" http://localhost:8000/api/v1/me
+```
+
+O projeto criado é seu. Para produção: aponte o servidor web para `public/`, defina `APP_ENV=production`, mantenha `APP_DEBUG=false` e `display_errors` desligado, instale com `composer install --no-dev`, use HTTPS e dê escrita em `storage/` somente ao usuário do PHP. `composer serve` é apenas para desenvolvimento.
 
 ## Componentes reutilizados (Packagist)
 

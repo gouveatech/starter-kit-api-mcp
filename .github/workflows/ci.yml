@@ -92,6 +92,27 @@ jobs:
         env:
           GT_P2_BACKEND_CI: '1'
 
+  distribution:
+    name: Distribution (create-project)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.5'
+          extensions: json, pdo, pdo_sqlite, zip
+          coverage: none
+          tools: composer:v2
+      - uses: actions/setup-node@v5
+        with:
+          node-version: "24"
+      - name: Install from the archive of this commit and use it
+        shell: bash
+        run: php tools/consumer-check.php "$(command -v composer)"
+
   audit:
     name: GouveaTech Code Audit
     runs-on: ubuntu-latest

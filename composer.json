@@ -70,6 +70,7 @@
             "@php bin/mcp-server"
         ],
         "admin": "@php bin/api-admin",
+        "post-create-project-cmd": "@php scripts/create-env.php",
         "validate-metadata": "@composer validate --strict",
         "lint": "@php scripts/lint.php",
         "test": "@php vendor/bin/phpunit",

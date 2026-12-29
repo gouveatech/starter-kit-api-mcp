@@ -14,4 +14,6 @@ Restrinja a CLI administrativa e os arquivos de configuração e de armazenament
 
 ## Como reportar vulnerabilidades
 
-Utilize o canal privado da organização GouveaTech antes de divulgação pública, sem incluir tokens ou dados reais.
+Use o relato privado de vulnerabilidades do GitHub ([Security → Report a vulnerability](https://github.com/gouveatech/starter-kit-api-mcp/security/advisories/new)) antes de divulgação pública, sem incluir tokens ou dados reais.
+
+Versões com correção de segurança: a última `0.1.x`.
